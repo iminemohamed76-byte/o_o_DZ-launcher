@@ -1,0 +1,547 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Write project
+        run: |
+          cat > settings.gradle <<'END_OF_FILE'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "o_o_DZ_launcher"
+          include ':app'
+          END_OF_FILE
+          cat > build.gradle <<'END_OF_FILE'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          END_OF_FILE
+          mkdir -p app
+          cat > app/build.gradle <<'END_OF_FILE'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'dz.oo.launcher'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'dz.oo.launcher'
+                  minSdk 19
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_1_8
+                  targetCompatibility JavaVersion.VERSION_1_8
+              }
+          }
+          END_OF_FILE
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'END_OF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <queries><package android:name="com.mojang.minecraftpe" /><intent><action android:name="android.intent.action.MAIN" /></intent></queries>
+              <application android:label="o_o_DZ launcher" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          END_OF_FILE
+          mkdir -p app/src/main/java/dz/oo/launcher
+          cat > app/src/main/java/dz/oo/launcher/MainActivity.java <<'END_OF_FILE'
+          package dz.oo.launcher;
+
+          import android.app.Activity;
+          import android.app.AlertDialog;
+          import android.content.*;
+          import android.database.Cursor;
+          import android.graphics.*;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.provider.OpenableColumns;
+          import android.view.Gravity;
+          import android.widget.*;
+          import java.io.*;
+          import java.util.*;
+
+          public class MainActivity extends Activity {
+              private static final String MC = "com.mojang.minecraftpe";
+              private static final int PICK_SKIN = 1, SAVE_SKIN = 2, PICK_PACK = 3;
+              private static final int INK = Color.rgb(30, 22, 8);
+              private static final int YELLOW = Color.rgb(255, 214, 40);
+              private LinearLayout page, root;
+              private Button version;
+              private Snow snow;
+              private String tab = "home";
+              private SharedPreferences prefs;
+
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  prefs = getSharedPreferences("data", MODE_PRIVATE);
+                  if (state != null) tab = state.getString("tab", "home");
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setPadding(24, 16, 24, 16);
+
+                  Button player = button(root, "", () -> {});
+                  player.setText("👤 " + prefs.getString("name", "o_o_DZ"));
+                  player.setOnClickListener(v -> rename(player));
+
+                  LinearLayout middle = new LinearLayout(this);
+                  page = new LinearLayout(this);
+                  page.setOrientation(LinearLayout.VERTICAL);
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.addView(page);
+                  middle.addView(scroll, new LinearLayout.LayoutParams(0, -1, 3));
+
+                  LinearLayout menu = new LinearLayout(this);
+                  menu.setOrientation(LinearLayout.VERTICAL);
+                  menu.setPadding(24, 0, 0, 0);
+                  String[][] tabs = {{"home", "الرئيسية"}, {"skins", "السكنات"}, {"packs", "المودات والباكات"}, {"settings", "الإعدادات"}};
+                  for (String[] t : tabs) button(menu, t[1], () -> { tab = t[0]; show(); });
+                  ScrollView side = new ScrollView(this);
+                  side.addView(menu);
+                  middle.addView(side, new LinearLayout.LayoutParams(0, -1, 1));
+                  root.addView(middle, new LinearLayout.LayoutParams(-1, 0, 1));
+
+                  LinearLayout bottom = new LinearLayout(this);
+                  version = button(bottom, "", () -> chooseGame());
+                  version.setLayoutParams(new LinearLayout.LayoutParams(0, -1, 1));
+                  Button play = button(bottom, "▶ العب", () -> play());
+                  play.setTextSize(24);
+                  play.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 2));
+                  root.addView(bottom);
+
+                  FrameLayout frame = new FrameLayout(this);
+                  frame.addView(root);
+                  snow = new Snow(this);
+                  frame.addView(snow);
+                  setContentView(frame);
+                  this.root = root;
+                  applySettings();
+                  makeDefaults();
+                  show();
+              }
+
+              @Override
+              protected void onSaveInstanceState(Bundle out) {
+                  super.onSaveInstanceState(out);
+                  out.putString("tab", tab);
+              }
+
+              private TextView text(String s, int size, int color) {
+                  TextView t = new TextView(this);
+                  t.setText(s);
+                  t.setTextSize(size);
+                  t.setTextColor(color);
+                  t.setGravity(Gravity.CENTER);
+                  t.setPadding(0, 16, 0, 16);
+                  return t;
+              }
+
+              private void show() {
+                  page.removeAllViews();
+                  try {
+                      version.setText("الإصدار: " + getPackageManager().getPackageInfo(game(), 0).versionName);
+                  } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+                      version.setText("اختر اللعبة");
+                  }
+                  if (tab.equals("home")) {
+                      File skin = current();
+                      if (skin != null) character(skin, 360);
+                      else page.addView(text("لم تختر سكن بعد", 16, INK));
+                  } else if (tab.equals("skins")) {
+                      button(page, "+ إضافة سكن", () -> pick("image/png", PICK_SKIN));
+                      File[] files = getFilesDir().listFiles((d, n) -> n.endsWith(".png"));
+                      if (files == null) return;
+                      for (File f : files) {
+                          character(f, 320);
+                          boolean selected = f.equals(current());
+                          button(page, selected ? "✓ السكن المختار" : "اختيار", () -> {
+                              prefs.edit().putString("skin", f.getName()).apply();
+                              show();
+                          });
+                          button(page, "حفظ في الجوال", () -> saveSkin(f));
+                          button(page, "حذف", () -> confirm(() -> { f.delete(); show(); }));
+                      }
+                  } else if (tab.equals("settings")) {
+                      button(page, prefs.getBoolean("snow", true) ? "الثلج: مفعّل" : "الثلج: متوقف",
+                              () -> toggle("snow", true));
+                      button(page, prefs.getBoolean("full", false) ? "ملء الشاشة: مفعّل" : "ملء الشاشة: متوقف",
+                              () -> toggle("full", false));
+                      String[] colors = {"أصفر", "أزرق", "بنفسجي"};
+                      button(page, "لون الخلفية: " + colors[prefs.getInt("color", 0)], () -> {
+                          prefs.edit().putInt("color", (prefs.getInt("color", 0) + 1) % 3).apply();
+                          applySettings();
+                          show();
+                      });
+                      button(page, "تغيير اللعبة", () -> chooseGame());
+                  } else {
+                      page.addView(text("مودات o_o_DZ (تحتاج BlockLauncher)", 16, INK));
+                      button(page, "مود الشفاء: /heal", () -> mod("heal",
+                              "function procCmd(c){if(c=='heal'){Entity.setHealth(Player.getEntity(),20);}}"));
+                      button(page, "مود الصباح: /day", () -> mod("day",
+                              "function procCmd(c){if(c=='day'){Level.setTime(0);}}"));
+                      button(page, "مود الطيران: /fly", () -> mod("fly",
+                              "var f=false;function procCmd(c){if(c=='fly'){f=!f;Player.setCanFly(f);}}"));
+                      button(page, "تحميل مودات من MCPEDL", () -> web("https://mcpedl.com"));
+                      button(page, "تحميل من CurseForge", () -> web("https://www.curseforge.com/minecraft-bedrock"));
+                      button(page, "+ إضافة باك أو مود", () -> pick("*/*", PICK_PACK));
+                      page.addView(text("ضغطة طويلة للحذف", 14, INK));
+                      for (String s : packs()) {
+                          Uri uri = Uri.parse(s);
+                          Button b = button(page, name(uri), () -> open(uri));
+                          b.setOnLongClickListener(v -> {
+                              confirm(() -> {
+                                  Set<String> set = packs();
+                                  set.remove(s);
+                                  prefs.edit().putStringSet("packs", set).apply();
+                                  show();
+                              });
+                              return true;
+                          });
+                      }
+                  }
+              }
+
+              private void toggle(String key, boolean def) {
+                  prefs.edit().putBoolean(key, !prefs.getBoolean(key, def)).apply();
+                  applySettings();
+                  show();
+              }
+
+              private void applySettings() {
+                  int[][] colors = {
+                          {Color.rgb(255, 221, 51), Color.rgb(240, 150, 0)},
+                          {Color.rgb(150, 215, 255), Color.rgb(40, 120, 210)},
+                          {Color.rgb(220, 180, 255), Color.rgb(130, 70, 200)}};
+                  root.setBackground(new android.graphics.drawable.GradientDrawable(
+                          android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                          colors[prefs.getInt("color", 0)]));
+                  snow.setVisibility(prefs.getBoolean("snow", true) ? android.view.View.VISIBLE : android.view.View.GONE);
+                  int flag = android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN;
+                  if (prefs.getBoolean("full", false)) getWindow().addFlags(flag);
+                  else getWindow().clearFlags(flag);
+              }
+
+              private void web(String url) {
+                  try {
+                      startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                  } catch (ActivityNotFoundException e) {
+                      toast("لا يوجد متصفح");
+                  }
+              }
+
+              private void mod(String name, String code) {
+                  String file = "o_o_DZ_" + name + ".js";
+                  try (OutputStream out = openFileOutput(file, MODE_PRIVATE)) {
+                      out.write(code.getBytes("UTF-8"));
+                      saveSkin(new File(getFilesDir(), file));
+                  } catch (IOException e) {
+                      toast("تعذر حفظ المود");
+                  }
+              }
+
+              private void rename(Button player) {
+                  EditText input = new EditText(this);
+                  input.setSingleLine();
+                  input.setText(prefs.getString("name", "o_o_DZ"));
+                  new AlertDialog.Builder(this)
+                          .setTitle("اسم اللاعب")
+                          .setView(input)
+                          .setPositiveButton("حفظ", (d, w) -> {
+                              String n = input.getText().toString().trim();
+                              if (n.isEmpty()) return;
+                              prefs.edit().putString("name", n).apply();
+                              player.setText("👤 " + n);
+                          })
+                          .show();
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  show();
+              }
+
+              private void confirm(Runnable action) {
+                  new AlertDialog.Builder(this)
+                          .setMessage("تأكيد الحذف؟")
+                          .setPositiveButton("نعم", (d, w) -> action.run())
+                          .setNegativeButton("لا", null)
+                          .show();
+              }
+
+              private File current() {
+                  String n = prefs.getString("skin", null);
+                  if (n == null) return null;
+                  File f = new File(getFilesDir(), n);
+                  return f.exists() ? f : null;
+              }
+
+              // front view of the player, drawn from the skin texture
+              private void character(File file, int height) {
+                  Bitmap skin = BitmapFactory.decodeFile(file.getPath());
+                  if (skin == null) return;
+                  Bitmap out = Bitmap.createBitmap(160, 320, Bitmap.Config.ARGB_8888);
+                  Canvas c = new Canvas(out);
+                  boolean full = skin.getWidth() == skin.getHeight();
+                  part(c, skin, 8, 8, 8, 8, 4, 0);
+                  part(c, skin, 40, 8, 8, 8, 4, 0);
+                  part(c, skin, 20, 20, 8, 12, 4, 8);
+                  part(c, skin, 44, 20, 4, 12, 0, 8);
+                  part(c, skin, full ? 36 : 44, full ? 52 : 20, 4, 12, 12, 8);
+                  part(c, skin, 4, 20, 4, 12, 4, 20);
+                  part(c, skin, full ? 20 : 4, full ? 52 : 20, 4, 12, 8, 20);
+                  ImageView v = new ImageView(this);
+                  v.setImageBitmap(out);
+                  page.addView(v, new LinearLayout.LayoutParams(-1, height));
+              }
+
+              private void part(Canvas c, Bitmap skin, int sx, int sy, int w, int h, int dx, int dy) {
+                  int k = skin.getWidth() / 64;
+                  Paint p = new Paint();
+                  p.setFilterBitmap(false);
+                  c.drawBitmap(skin, new Rect(sx * k, sy * k, (sx + w) * k, (sy + h) * k),
+                          new Rect(dx * 10, dy * 10, (dx + w) * 10, (dy + h) * 10), p);
+              }
+
+              private Button button(LinearLayout parent, String text, Runnable action) {
+                  Button b = new Button(this);
+                  b.setText(text);
+                  b.setAllCaps(false);
+                  b.setTextColor(YELLOW);
+                  b.setTextSize(17);
+                  b.setTypeface(Typeface.DEFAULT_BOLD);
+                  android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
+                  shape.setColor(INK);
+                  shape.setCornerRadius(36);
+                  shape.setStroke(5, Color.WHITE);
+                  b.setBackground(shape);
+                  b.setOnClickListener(v -> action.run());
+                  LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+                  p.topMargin = 24;
+                  parent.addView(b, p);
+                  return b;
+              }
+
+              private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+
+              private String game() { return prefs.getString("game", MC); }
+
+              private void play() {
+                  Intent i = getPackageManager().getLaunchIntentForPackage(game());
+                  if (i == null) chooseGame();
+                  else startActivity(i);
+              }
+
+              private void chooseGame() {
+                  Intent main = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+                  java.util.List<android.content.pm.ResolveInfo> apps = getPackageManager().queryIntentActivities(main, 0);
+                  Collections.sort(apps, new android.content.pm.ResolveInfo.DisplayNameComparator(getPackageManager()));
+                  String[] names = new String[apps.size()];
+                  for (int k = 0; k < names.length; k++) names[k] = apps.get(k).loadLabel(getPackageManager()).toString();
+                  new AlertDialog.Builder(this)
+                          .setTitle("اختر تطبيق ماين كرافت")
+                          .setItems(names, (d, k) -> {
+                              prefs.edit().putString("game", apps.get(k).activityInfo.packageName).apply();
+                              play();
+                          })
+                          .show();
+              }
+
+              private void pick(String type, int code) {
+                  Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                  i.addCategory(Intent.CATEGORY_OPENABLE);
+                  i.setType(type);
+                  startActivityForResult(i, code);
+              }
+
+              private void saveSkin(File f) {
+                  prefs.edit().putString("export", f.getName()).apply();
+                  Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                  i.addCategory(Intent.CATEGORY_OPENABLE);
+                  boolean js = f.getName().endsWith(".js");
+                  i.setType(js ? "application/javascript" : "image/png");
+                  i.putExtra(Intent.EXTRA_TITLE, js ? f.getName() : "o_o_DZ_skin.png");
+                  startActivityForResult(i, SAVE_SKIN);
+              }
+
+              private void copy(InputStream in, OutputStream out) throws IOException {
+                  try (InputStream a = in; OutputStream b = out) {
+                      byte[] buf = new byte[8192];
+                      int n;
+                      while ((n = a.read(buf)) > 0) b.write(buf, 0, n);
+                  }
+              }
+
+              @Override
+              protected void onActivityResult(int code, int result, Intent data) {
+                  if (result != RESULT_OK || data == null || data.getData() == null) return;
+                  Uri uri = data.getData();
+                  try {
+                      if (code == SAVE_SKIN) {
+                          File f = new File(getFilesDir(), prefs.getString("export", ""));
+                          copy(new FileInputStream(f), getContentResolver().openOutputStream(uri));
+                          toast(f.getName().endsWith(".js") ? "تم الحفظ. أضفه من BlockLauncher" : "تم الحفظ. اختره من إعدادات السكن في اللعبة");
+                      } else if (code == PICK_SKIN) {
+                          Bitmap b = load(uri);
+                          if (b == null || b.getWidth() != 64 && b.getWidth() != 128
+                                  || b.getHeight() != b.getWidth() && b.getHeight() * 2 != b.getWidth()) {
+                              toast("هذه ليست صورة سكن صحيحة");
+                              return;
+                          }
+                          String file = System.currentTimeMillis() + ".png";
+                          copy(getContentResolver().openInputStream(uri), openFileOutput(file, MODE_PRIVATE));
+                          prefs.edit().putString("skin", file).apply();
+                      } else {
+                          getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                          Set<String> set = packs();
+                          set.add(uri.toString());
+                          prefs.edit().putStringSet("packs", set).apply();
+                      }
+                      show();
+                  } catch (Exception e) {
+                      toast("تعذر فتح الملف");
+                  }
+              }
+
+              private Bitmap load(Uri uri) throws IOException {
+                  try (InputStream in = getContentResolver().openInputStream(uri)) {
+                      return BitmapFactory.decodeStream(in);
+                  }
+              }
+
+              private Set<String> packs() {
+                  return new HashSet<>(prefs.getStringSet("packs", new HashSet<String>()));
+              }
+
+              private String name(Uri uri) {
+                  try (Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+                      if (c != null && c.moveToFirst())
+                          return c.getString(c.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME));
+                  } catch (Exception ignored) { }
+                  return "ملف";
+              }
+
+              private void open(Uri uri) {
+                  Intent i = new Intent(Intent.ACTION_VIEW);
+                  i.setDataAndType(uri, "application/octet-stream");
+                  i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                  try {
+                      i.setPackage(game());
+                      startActivity(i);
+                  } catch (ActivityNotFoundException e) {
+                      try {
+                          i.setPackage(null);
+                          startActivity(Intent.createChooser(i, "افتح بواسطة"));
+                      } catch (ActivityNotFoundException e2) {
+                          toast("لا يوجد تطبيق يفتح هذا الملف");
+                      }
+                  }
+              }
+
+              // two built-in skins, drawn once on first run
+              private void makeDefaults() {
+                  if (prefs.getBoolean("defaults", false)) return;
+                  try {
+                      saveDefault("dz_boy.png", Color.rgb(35, 25, 20), Color.rgb(0, 122, 61), Color.rgb(235, 235, 235), false);
+                      saveDefault("dz_girl.png", Color.rgb(90, 30, 40), Color.rgb(200, 30, 60), Color.rgb(45, 45, 60), true);
+                      SharedPreferences.Editor e = prefs.edit().putBoolean("defaults", true);
+                      if (current() == null) e.putString("skin", "dz_boy.png");
+                      e.apply();
+                      show();
+                  } catch (IOException e) {
+                      toast("تعذر إنشاء السكنات");
+                  }
+              }
+
+              private void fill(Canvas c, int color, int x, int y, int w, int h) {
+                  Paint p = new Paint();
+                  p.setColor(color);
+                  c.drawRect(x, y, x + w, y + h, p);
+              }
+
+              private void saveDefault(String file, int hair, int shirt, int pants, boolean longHair) throws IOException {
+                  Bitmap b = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888);
+                  Canvas c = new Canvas(b);
+                  int face = Color.rgb(214, 160, 115);
+                  fill(c, face, 0, 8, 32, 8);
+                  fill(c, face, 16, 0, 8, 8);
+                  fill(c, hair, 8, 0, 8, 8);
+                  fill(c, hair, 0, 8, 32, 2);
+                  fill(c, hair, 24, 8, 8, 8);
+                  if (longHair) {
+                      fill(c, hair, 0, 8, 8, 8);
+                      fill(c, hair, 16, 8, 8, 8);
+                      fill(c, hair, 8, 10, 1, 6);
+                      fill(c, hair, 15, 10, 1, 6);
+                  }
+                  for (int x : new int[]{9, 13}) {
+                      fill(c, Color.WHITE, x, 12, 2, 1);
+                      fill(c, INK, x == 9 ? 10 : 13, 12, 1, 1);
+                  }
+                  fill(c, Color.rgb(140, 70, 60), 11, 14, 2, 1);
+                  fill(c, shirt, 16, 16, 24, 16);
+                  fill(c, YELLOW, 20, 24, 8, 1);
+                  int[][] arms = {{40, 16}, {32, 48}};
+                  for (int[] a : arms) {
+                      fill(c, shirt, a[0], a[1], 16, 9);
+                      fill(c, face, a[0], a[1] + 9, 16, 7);
+                  }
+                  int[][] legs = {{0, 16}, {16, 48}};
+                  for (int[] l : legs) {
+                      fill(c, pants, l[0], l[1], 16, 13);
+                      fill(c, INK, l[0], l[1] + 13, 16, 3);
+                  }
+                  try (OutputStream out = openFileOutput(file, MODE_PRIVATE)) {
+                      b.compress(Bitmap.CompressFormat.PNG, 100, out);
+                  }
+              }
+
+              private static class Snow extends android.view.View {
+                  private final float[][] flakes = new float[90][3];
+                  private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  private final Random random = new Random();
+
+                  Snow(Context context) {
+                      super(context);
+                      paint.setColor(Color.argb(220, 255, 255, 255));
+                      for (float[] f : flakes) {
+                          f[0] = random.nextFloat();
+                          f[1] = random.nextFloat();
+                          f[2] = 3 + random.nextFloat() * 7;
+                      }
+                  }
+
+                  @Override
+                  protected void onDraw(Canvas canvas) {
+                      for (float[] f : flakes) {
+                          f[1] += f[2] / 3000;
+                          f[0] += (random.nextFloat() - 0.5f) / 500;
+                          if (f[1] > 1) {
+                              f[1] = 0;
+                              f[0] = random.nextFloat();
+                          }
+                          canvas.drawCircle(f[0] * getWidth(), f[1] * getHeight(), f[2], paint);
+                      }
+                      postInvalidateDelayed(30);
+                  }
+              }
+          }
+          END_OF_FILE
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: o_o_DZ-apk
+          path: app/build/outputs/apk/debug/app-debug.apk

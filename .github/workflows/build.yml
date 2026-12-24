@@ -1,0 +1,328 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Write project
+        run: |
+          cat > settings.gradle <<'END_OF_FILE'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "o_o_DZ_launcher"
+          include ':app'
+          END_OF_FILE
+          cat > build.gradle <<'END_OF_FILE'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          END_OF_FILE
+          mkdir -p app
+          cat > app/build.gradle <<'END_OF_FILE'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'dz.oo.launcher'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'dz.oo.launcher'
+                  minSdk 19
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_1_8
+                  targetCompatibility JavaVersion.VERSION_1_8
+              }
+          }
+          END_OF_FILE
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'END_OF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <queries><package android:name="com.mojang.minecraftpe" /></queries>
+              <application android:label="o_o_DZ launcher" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          END_OF_FILE
+          mkdir -p app/src/main/java/dz/oo/launcher
+          cat > app/src/main/java/dz/oo/launcher/MainActivity.java <<'END_OF_FILE'
+          package dz.oo.launcher;
+
+          import android.app.Activity;
+          import android.app.AlertDialog;
+          import android.content.*;
+          import android.database.Cursor;
+          import android.graphics.*;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.provider.OpenableColumns;
+          import android.view.Gravity;
+          import android.widget.*;
+          import java.io.*;
+          import java.util.*;
+
+          public class MainActivity extends Activity {
+              private static final String MC = "com.mojang.minecraftpe";
+              private static final int PICK_SKIN = 1, SAVE_SKIN = 2, PICK_PACK = 3;
+              private static final int GREEN = Color.rgb(40, 200, 90);
+              private LinearLayout page;
+              private String tab = "home";
+              private SharedPreferences prefs;
+
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  prefs = getSharedPreferences("data", MODE_PRIVATE);
+                  if (state != null) tab = state.getString("tab", "home");
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setBackgroundColor(Color.rgb(15, 15, 15));
+                  root.setPadding(32, 48, 32, 32);
+
+                  TextView title = text("o_o_DZ launcher", 28, GREEN);
+                  root.addView(title);
+
+                  page = new LinearLayout(this);
+                  page.setOrientation(LinearLayout.VERTICAL);
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.addView(page);
+                  root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+
+                  LinearLayout bar = new LinearLayout(this);
+                  String[][] tabs = {{"home", "الرئيسية"}, {"skins", "السكنات"}, {"packs", "الباكات"}};
+                  for (String[] t : tabs) {
+                      Button b = button(bar, t[1], () -> { tab = t[0]; show(); });
+                      b.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+                  }
+                  root.addView(bar);
+                  setContentView(root);
+                  show();
+              }
+
+              @Override
+              protected void onSaveInstanceState(Bundle out) {
+                  super.onSaveInstanceState(out);
+                  out.putString("tab", tab);
+              }
+
+              private TextView text(String s, int size, int color) {
+                  TextView t = new TextView(this);
+                  t.setText(s);
+                  t.setTextSize(size);
+                  t.setTextColor(color);
+                  t.setGravity(Gravity.CENTER);
+                  t.setPadding(0, 16, 0, 16);
+                  return t;
+              }
+
+              private void show() {
+                  page.removeAllViews();
+                  if (tab.equals("home")) {
+                      File skin = current();
+                      if (skin != null) character(skin, 640);
+                      else page.addView(text("لم تختر سكن بعد", 16, Color.LTGRAY));
+                      button(page, "▶ العب", () -> play());
+                  } else if (tab.equals("skins")) {
+                      button(page, "+ إضافة سكن", () -> pick("image/png", PICK_SKIN));
+                      File[] files = getFilesDir().listFiles((d, n) -> n.endsWith(".png"));
+                      if (files == null) return;
+                      for (File f : files) {
+                          character(f, 400);
+                          boolean selected = f.equals(current());
+                          button(page, selected ? "✓ السكن المختار" : "اختيار", () -> {
+                              prefs.edit().putString("skin", f.getName()).apply();
+                              show();
+                          });
+                          button(page, "حفظ في الجوال", () -> saveSkin(f));
+                          button(page, "حذف", () -> confirm(() -> { f.delete(); show(); }));
+                      }
+                  } else {
+                      button(page, "+ إضافة باك أو مود", () -> pick("*/*", PICK_PACK));
+                      page.addView(text("ضغطة طويلة للحذف", 14, Color.LTGRAY));
+                      for (String s : packs()) {
+                          Uri uri = Uri.parse(s);
+                          Button b = button(page, name(uri), () -> open(uri));
+                          b.setOnLongClickListener(v -> {
+                              confirm(() -> {
+                                  Set<String> set = packs();
+                                  set.remove(s);
+                                  prefs.edit().putStringSet("packs", set).apply();
+                                  show();
+                              });
+                              return true;
+                          });
+                      }
+                  }
+              }
+
+              private void confirm(Runnable action) {
+                  new AlertDialog.Builder(this)
+                          .setMessage("تأكيد الحذف؟")
+                          .setPositiveButton("نعم", (d, w) -> action.run())
+                          .setNegativeButton("لا", null)
+                          .show();
+              }
+
+              private File current() {
+                  String n = prefs.getString("skin", null);
+                  if (n == null) return null;
+                  File f = new File(getFilesDir(), n);
+                  return f.exists() ? f : null;
+              }
+
+              // front view of the player, drawn from the skin texture
+              private void character(File file, int height) {
+                  Bitmap skin = BitmapFactory.decodeFile(file.getPath());
+                  if (skin == null) return;
+                  Bitmap out = Bitmap.createBitmap(160, 320, Bitmap.Config.ARGB_8888);
+                  Canvas c = new Canvas(out);
+                  boolean full = skin.getWidth() == skin.getHeight();
+                  part(c, skin, 8, 8, 8, 8, 4, 0);
+                  part(c, skin, 40, 8, 8, 8, 4, 0);
+                  part(c, skin, 20, 20, 8, 12, 4, 8);
+                  part(c, skin, 44, 20, 4, 12, 0, 8);
+                  part(c, skin, full ? 36 : 44, full ? 52 : 20, 4, 12, 12, 8);
+                  part(c, skin, 4, 20, 4, 12, 4, 20);
+                  part(c, skin, full ? 20 : 4, full ? 52 : 20, 4, 12, 8, 20);
+                  ImageView v = new ImageView(this);
+                  v.setImageBitmap(out);
+                  page.addView(v, new LinearLayout.LayoutParams(-1, height));
+              }
+
+              private void part(Canvas c, Bitmap skin, int sx, int sy, int w, int h, int dx, int dy) {
+                  int k = skin.getWidth() / 64;
+                  Paint p = new Paint();
+                  p.setFilterBitmap(false);
+                  c.drawBitmap(skin, new Rect(sx * k, sy * k, (sx + w) * k, (sy + h) * k),
+                          new Rect(dx * 10, dy * 10, (dx + w) * 10, (dy + h) * 10), p);
+              }
+
+              private Button button(LinearLayout parent, String text, Runnable action) {
+                  Button b = new Button(this);
+                  b.setText(text);
+                  b.setAllCaps(false);
+                  b.setTextColor(Color.BLACK);
+                  b.setBackgroundColor(GREEN);
+                  b.setOnClickListener(v -> action.run());
+                  LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+                  p.topMargin = 24;
+                  parent.addView(b, p);
+                  return b;
+              }
+
+              private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+
+              private void play() {
+                  Intent i = getPackageManager().getLaunchIntentForPackage(MC);
+                  if (i == null) toast("ماين كرافت غير مثبتة");
+                  else startActivity(i);
+              }
+
+              private void pick(String type, int code) {
+                  Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                  i.addCategory(Intent.CATEGORY_OPENABLE);
+                  i.setType(type);
+                  startActivityForResult(i, code);
+              }
+
+              private void saveSkin(File f) {
+                  prefs.edit().putString("export", f.getName()).apply();
+                  Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                  i.addCategory(Intent.CATEGORY_OPENABLE);
+                  i.setType("image/png");
+                  i.putExtra(Intent.EXTRA_TITLE, "o_o_DZ_skin.png");
+                  startActivityForResult(i, SAVE_SKIN);
+              }
+
+              private void copy(InputStream in, OutputStream out) throws IOException {
+                  try (InputStream a = in; OutputStream b = out) {
+                      byte[] buf = new byte[8192];
+                      int n;
+                      while ((n = a.read(buf)) > 0) b.write(buf, 0, n);
+                  }
+              }
+
+              @Override
+              protected void onActivityResult(int code, int result, Intent data) {
+                  if (result != RESULT_OK || data == null || data.getData() == null) return;
+                  Uri uri = data.getData();
+                  try {
+                      if (code == SAVE_SKIN) {
+                          File f = new File(getFilesDir(), prefs.getString("export", ""));
+                          copy(new FileInputStream(f), getContentResolver().openOutputStream(uri));
+                          toast("تم الحفظ. اختره من إعدادات السكن في اللعبة");
+                      } else if (code == PICK_SKIN) {
+                          Bitmap b = load(uri);
+                          if (b == null || b.getWidth() != 64 && b.getWidth() != 128
+                                  || b.getHeight() != b.getWidth() && b.getHeight() * 2 != b.getWidth()) {
+                              toast("هذه ليست صورة سكن صحيحة");
+                              return;
+                          }
+                          String file = System.currentTimeMillis() + ".png";
+                          copy(getContentResolver().openInputStream(uri), openFileOutput(file, MODE_PRIVATE));
+                          prefs.edit().putString("skin", file).apply();
+                      } else {
+                          getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                          Set<String> set = packs();
+                          set.add(uri.toString());
+                          prefs.edit().putStringSet("packs", set).apply();
+                      }
+                      show();
+                  } catch (Exception e) {
+                      toast("تعذر فتح الملف");
+                  }
+              }
+
+              private Bitmap load(Uri uri) throws IOException {
+                  try (InputStream in = getContentResolver().openInputStream(uri)) {
+                      return BitmapFactory.decodeStream(in);
+                  }
+              }
+
+              private Set<String> packs() {
+                  return new HashSet<>(prefs.getStringSet("packs", new HashSet<String>()));
+              }
+
+              private String name(Uri uri) {
+                  try (Cursor c = getContentResolver().query(uri, null, null, null, null)) {
+                      if (c != null && c.moveToFirst())
+                          return c.getString(c.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME));
+                  } catch (Exception ignored) { }
+                  return "ملف";
+              }
+
+              private void open(Uri uri) {
+                  Intent i = new Intent(Intent.ACTION_VIEW);
+                  i.setDataAndType(uri, "application/octet-stream");
+                  i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                  try {
+                      i.setPackage(MC);
+                      startActivity(i);
+                  } catch (ActivityNotFoundException e) {
+                      try {
+                          i.setPackage(null);
+                          startActivity(Intent.createChooser(i, "افتح بواسطة"));
+                      } catch (ActivityNotFoundException e2) {
+                          toast("لا يوجد تطبيق يفتح هذا الملف");
+                      }
+                  }
+              }
+          }
+          END_OF_FILE
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: o_o_DZ-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
